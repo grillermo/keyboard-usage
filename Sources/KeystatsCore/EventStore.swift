@@ -12,17 +12,24 @@ public final class EventStore {
         if sqlite3_open(path, &db) != SQLITE_OK {
             throw EventStoreError.open(String(cString: sqlite3_errmsg(db)))
         }
-        try exec("""
-            CREATE TABLE IF NOT EXISTS events (
-              id        INTEGER PRIMARY KEY,
-              ts_utc    INTEGER NOT NULL,
-              tz        TEXT NOT NULL,
-              bundle_id TEXT NOT NULL,
-              app_name  TEXT NOT NULL,
-              chord     TEXT NOT NULL
-            );
-            CREATE INDEX IF NOT EXISTS idx_events_ts ON events(ts_utc);
-            """)
+        do {
+            try exec("""
+                CREATE TABLE IF NOT EXISTS events (
+                  id        INTEGER PRIMARY KEY,
+                  ts_utc    INTEGER NOT NULL,
+                  tz        TEXT NOT NULL,
+                  bundle_id TEXT NOT NULL,
+                  app_name  TEXT NOT NULL,
+                  chord     TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_events_ts ON events(ts_utc);
+                """)
+        } catch {
+            // init never runs deinit if it throws, so close the handle here
+            // to avoid leaking the sqlite3 connection/file descriptor.
+            sqlite3_close(db)
+            throw error
+        }
     }
 
     deinit { sqlite3_close(db) }
@@ -45,16 +52,23 @@ public final class EventStore {
             throw EventStoreError.prepare(String(cString: sqlite3_errmsg(db)))
         }
         defer { sqlite3_finalize(stmt) }
-        for e in events {
-            sqlite3_bind_int64(stmt, 1, e.tsUtc)
-            sqlite3_bind_text(stmt, 2, e.tz, -1, SQLITE_TRANSIENT)
-            sqlite3_bind_text(stmt, 3, e.bundleId, -1, SQLITE_TRANSIENT)
-            sqlite3_bind_text(stmt, 4, e.appName, -1, SQLITE_TRANSIENT)
-            sqlite3_bind_text(stmt, 5, e.chord, -1, SQLITE_TRANSIENT)
-            guard sqlite3_step(stmt) == SQLITE_DONE else {
-                throw EventStoreError.step(String(cString: sqlite3_errmsg(db)))
+        do {
+            for e in events {
+                sqlite3_bind_int64(stmt, 1, e.tsUtc)
+                sqlite3_bind_text(stmt, 2, e.tz, -1, SQLITE_TRANSIENT)
+                sqlite3_bind_text(stmt, 3, e.bundleId, -1, SQLITE_TRANSIENT)
+                sqlite3_bind_text(stmt, 4, e.appName, -1, SQLITE_TRANSIENT)
+                sqlite3_bind_text(stmt, 5, e.chord, -1, SQLITE_TRANSIENT)
+                guard sqlite3_step(stmt) == SQLITE_DONE else {
+                    throw EventStoreError.step(String(cString: sqlite3_errmsg(db)))
+                }
+                sqlite3_reset(stmt)
             }
-            sqlite3_reset(stmt)
+        } catch {
+            // Roll back so the connection isn't left with an open transaction,
+            // which would wedge every subsequent BEGIN/insert.
+            try? exec("ROLLBACK")
+            throw error
         }
         try exec("COMMIT")
     }
