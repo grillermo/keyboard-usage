@@ -1,0 +1,4 @@
+.build/
+.swiftpm/
+*.db
+report.csv
