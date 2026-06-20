@@ -3,7 +3,7 @@ import XCTest
 
 final class DateBucketingTests: XCTestCase {
     // 2026-06-19 02:00:00 UTC. In Mexico City (UTC-6) this is 2026-06-18 20:00.
-    let ts: Int64 = 1_781_661_600
+    let ts: Int64 = 1_781_834_400
 
     func testBucketsInGivenTimezone() {
         XCTAssertEqual(localDate(tsUtc: ts, tz: "America/Mexico_City"), "2026-06-18")
