@@ -17,5 +17,6 @@ let package = Package(
             ]
         ),
         .testTarget(name: "KeystatsCoreTests", dependencies: ["KeystatsCore"]),
+        .testTarget(name: "keystatsTests", dependencies: ["keystats"]),
     ]
 )

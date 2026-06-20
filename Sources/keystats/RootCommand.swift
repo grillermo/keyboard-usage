@@ -1,3 +1,4 @@
+import ApplicationServices
 import ArgumentParser
 import Foundation
 import KeystatsCore
@@ -12,7 +13,35 @@ struct Keystats: ParsableCommand {
 
 struct Daemon: ParsableCommand {
     static let configuration = CommandConfiguration(abstract: "Run the capture daemon.")
-    func run() throws { print("daemon: not implemented yet") }
+
+    func run() throws {
+        guard AXIsProcessTrustedWithOptions(
+            ["AXTrustedCheckOptionPrompt": true] as CFDictionary
+        ) else {
+            print("Accessibility permission required. Grant it in System Settings > "
+                + "Privacy & Security > Accessibility, then re-run.")
+            throw ExitCode(1)
+        }
+
+        try Paths.ensureDataDir()
+        let store = try EventStore(path: Paths.dbPath)
+        let buffer = FlushBuffer(threshold: 50) { events in
+            do { try store.insert(events) }
+            catch { FileHandle.standardError.write(Data("insert failed: \(error)\n".utf8)) }
+        }
+
+        // Flush remaining buffer every 30s so low-volume periods still persist.
+        let timer = Timer(timeInterval: 30, repeats: true) { _ in buffer.drain() }
+        RunLoop.current.add(timer, forMode: .common)
+
+        let capture = Capture { event in buffer.add(event) }
+        guard capture.start() else {
+            print("Failed to create event tap.")
+            throw ExitCode(1)
+        }
+        print("keystats daemon running. DB: \(Paths.dbPath)")
+        CFRunLoopRun()
+    }
 }
 
 struct Report: ParsableCommand {
